@@ -1,0 +1,57 @@
+# ═══════════════════════════════════════════════════════════════
+# 智能商品标题生成（多模态版）— Docker 一键启动
+#
+# 使用方法:
+#   1. cp backend/.env.example backend/.env   # 初次使用
+#   2. 编辑 backend/.env，填入 LLM API Key
+#   3. docker compose up -d                   # 一键启动
+#   4. 打开 http://localhost:5173
+#   5. 初始化知识库: curl -X POST http://localhost:8000/api/v1/kb/seed
+#   6. docker compose down                    # 停止
+#
+# 首次启动会下载 Chinese-CLIP 模型 (~400MB)，通过 hf_cache volume
+# 持久化，后续启动秒级加载。
+# ═══════════════════════════════════════════════════════════════
+
+services:
+
+  # ── FastAPI 后端 ────────────────────────────────────────
+  backend:
+    build: ./backend
+    container_name: multimodal-backend
+    ports:
+      - "8000:8000"
+    volumes:
+      # SQLite + ChromaDB + 上传图片持久化
+      - backend_data:/app/data
+      # HuggingFace 模型缓存（避免每次重建下载 400MB 模型）
+      - hf_cache:/root/.cache/huggingface
+    env_file:
+      - ./backend/.env
+    environment:
+      - CLIP_DEVICE=cpu
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+
+  # ── Vue 3 前端 (Nginx 生产构建) ─────────────────────────
+  # 使用多阶段构建: npm build → nginx serve
+  # 开发时如需热重载，可改为: docker compose -f docker-compose.dev.yml up
+  frontend:
+    build: ./frontend
+    container_name: multimodal-frontend
+    ports:
+      - "5173:80"    # 映射到习惯的 5173 端口
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  backend_data:
+    # SQLite 数据库 + ChromaDB 向量索引 + 上传图片
+  hf_cache:
+    # HuggingFace 模型缓存（Chinese-CLIP ~400MB）
